@@ -264,9 +264,6 @@ const ui = {
             card.querySelector('[data-field="year"]').textContent = book.year || '未知';
             card.querySelector('[data-field="format"]').textContent =
                 [book.edition, book.extension || '未知', book.filesizeString].filter(Boolean).join(' · ');
-            const source = card.querySelector('[data-field="source"]');
-            source.textContent = [book.source_label, book.attribution, book.license].filter(Boolean).join(' · ');
-            source.hidden = !source.textContent;
             const cover = card.querySelector('img');
             const fallback = '/img/default-cover.jpg';
             cover.alt = book.title;
