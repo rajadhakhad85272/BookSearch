@@ -61,7 +61,7 @@ test('query strings never change the fixed origin; API errors keep status and bo
     assert.deepEqual(await response.json(), { message: 'quota exceeded' });
 });
 
-test('upstream absolute redirects stay on browser origin; external download redirects remain untouched', async t => {
+test('upstream redirects stay on the browser origin and external file locations remain private', async t => {
     let location = 'http://88.96.42.58/manage/login/?next=%2Fmanage%2F';
     t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 302, headers: { location } }));
     let response = await manage({ request: new Request(ORIGIN + '/manage') });
@@ -71,7 +71,31 @@ test('upstream absolute redirects stay on browser origin; external download redi
     assert.equal(response.headers.get('location'), ORIGIN + '/manage/');
     location = 'https://files.example.test/download/book?signature=mock';
     response = await api({ request: new Request(ORIGIN + '/api/download/example') });
+    assert.equal(response.status, 502);
+    assert.equal(response.headers.get('location'), null);
+    assert.match(response.headers.get('cache-control'), /no-store/);
+    assert.ok(!(await response.text()).includes('files.example.test'));
+    response = await api({ request: new Request(ORIGIN + '/api/downloadfile/old-id') });
+    assert.equal(response.status, 502);
+    assert.equal(response.headers.get('location'), null);
+    response = await api({ request: new Request(ORIGIN + '/api/login') });
+    assert.equal(response.status, 302);
     assert.equal(response.headers.get('location'), location);
+});
+
+test('file responses stream bytes and preserve unencoded attachment length, name and status', async t => {
+    const bytes = Uint8Array.of(0, 227, 255, 1);
+    t.mock.method(globalThis, 'fetch', async () => new Response(bytes, {
+        status: 206,
+        headers: { 'content-length': '4', 'content-range': 'bytes 0-3/12',
+            'content-disposition': 'attachment; filename="book.epub"', 'content-type': 'application/epub+zip' }
+    }));
+    const response = await api({ request: new Request(ORIGIN + '/api/download/example') });
+    assert.equal(response.status, 206);
+    assert.equal(response.headers.get('content-length'), '4');
+    assert.equal(response.headers.get('content-range'), 'bytes 0-3/12');
+    assert.equal(response.headers.get('content-disposition'), 'attachment; filename="book.epub"');
+    assert.deepEqual(new Uint8Array(await response.arrayBuffer()), bytes);
 });
 
 test('only backend namespaces are proxied, including exact roots', async t => {

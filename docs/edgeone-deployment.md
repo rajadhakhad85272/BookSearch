@@ -20,7 +20,7 @@
 - 固定回源地址 `http://88.96.42.58`；保留现有 HTTP 回源架构，不变更 DNS 或证书。
 - 传递 `Host: book.laiye.site`、`X-Forwarded-Host: book.laiye.site`、`X-Forwarded-Proto: https`。源站 Nginx 应按此域名接收请求并正确代理给 Django。
 - 保留请求方法、查询、正文、Authorization、Cookie、CSRF、Origin 和 Referer。Django 必须继续验证 CSRF；不要用代理重写 Origin 绕过验证。
-- 保留状态码、响应正文、独立的 Set-Cookie。手动处理重定向，不让边缘函数自动跟随登录跳转或 Cloudreve 下载地址。指向源站自身的绝对跳转改为浏览器当前域名，外部下载链接不变。
+- 保留状态码、响应正文、独立的 Set-Cookie。手动处理登录跳转，指向源站自身的绝对跳转改为浏览器当前域名。`GET` 和 `HEAD` 的 `/api/download/<code>`、`/api/downloadfile/<id>` 只向浏览器传递同域跳转。邮件下载由后端流式返回文件，边缘函数传递文件名、分段响应和未编码附件长度。如果取件接口意外返回外部下载地址，边缘函数返回禁缓存的 502。
 - `/api` 和 `/manage` 请求与响应禁用缓存，不调用 Cache API。已有控制台缓存规则也必须允许响应的 `no-store` 生效。
 - 只代理管理页面自己的静态目录，不接管整个 `/static/`。
 - 搜索回源读取超时设为 300 秒；平台仍有独立函数限制，实际超时需部署后验证。

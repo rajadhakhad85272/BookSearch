@@ -1,6 +1,5 @@
 // 配置
-const API_BASE_URL = window.location.hostname === 'localhost' ? 'http://localhost:8000/api' : 
-                     (window.location.hostname === 'book.laiye.site' ? '/api' : '/api');
+const API_BASE_URL = '/api';
 
 // 状态管理
 const state = {
@@ -58,11 +57,14 @@ const utils = {
         notification.innerHTML = `
             <div class="d-flex align-items-center mb-2">
                 <i class="fas fa-${type === 'success' ? 'check' : 'exclamation'}-circle ${type === 'success' ? 'text-success' : 'text-danger'} me-2"></i>
-                <strong>${title}</strong>
-                <button type="button" class="btn-close ms-auto" onclick="this.parentElement.parentElement.remove()"></button>
+                <strong></strong>
+                <button type="button" class="btn-close ms-auto" aria-label="关闭"></button>
             </div>
-            <div>${message}</div>
+            <div class="notification-message"></div>
         `;
+        notification.querySelector('strong').textContent = title;
+        notification.querySelector('.notification-message').textContent = message;
+        notification.querySelector('button').addEventListener('click', () => notification.remove());
         document.body.appendChild(notification);
         setTimeout(() => notification.classList.add('show'), 10);
         setTimeout(() => {
@@ -251,33 +253,32 @@ const ui = {
             return;
         }
         
-        elements.resultsRow.innerHTML = books.map(book => `
-            <div class="col-md-4 col-lg-3 mb-4">
-                <div class="book-card">
-                    <div class="card-img-container">
-                        <img src="${book.cover || 'img/default-cover.jpg'}" 
-                             alt="${book.title}" 
-                             onerror="this.src='img/default-cover.jpg'">
-                    </div>
-                    <div class="card-body">
-                        <h5 class="book-title">${book.title}</h5>
-                        <p class="text-muted mb-2">${book.author || '未知作者'}</p>
-                        <div class="small text-muted mb-3">
-                            <p class="mb-1">出版社: ${book.publisher || '未知'}</p>
-                            <p class="mb-1">语言: ${book.language || '未知'}</p>
-                            <p class="mb-1">年份: ${book.year || '未知'}</p>
-                            <p class="mb-1">格式: ${book.extension || '未知'} (${book.filesizeString || '未知大小'})</p>
-                        </div>
-                        <button class="btn btn-primary w-100" 
-                                onclick="app.showDownloadModal('${book.unique_id}')"
-                                data-id="${book.id}" 
-                                data-unique-id="${book.unique_id}">
-                            <i class="fas fa-download"></i> 发送至邮箱
-                        </button>
-                    </div>
-                </div>
-            </div>
-        `).join('');
+        const template = document.getElementById('bookCardTemplate');
+        const cards = document.createDocumentFragment();
+        for (const book of books) {
+            const card = template.content.cloneNode(true);
+            card.querySelector('.book-title').textContent = book.title;
+            card.querySelector('[data-field="author"]').textContent = book.author || '未知作者';
+            card.querySelector('[data-field="publisher"]').textContent = book.publisher || '未知';
+            card.querySelector('[data-field="language"]').textContent = book.language || '未知';
+            card.querySelector('[data-field="year"]').textContent = book.year || '未知';
+            card.querySelector('[data-field="format"]').textContent =
+                [book.edition, book.extension || '未知', book.filesizeString].filter(Boolean).join(' · ');
+            const source = card.querySelector('[data-field="source"]');
+            source.textContent = [book.source_label, book.attribution, book.license].filter(Boolean).join(' · ');
+            source.hidden = !source.textContent;
+            const cover = card.querySelector('img');
+            const fallback = '/img/default-cover.jpg';
+            cover.alt = book.title;
+            cover.src = /^\/api\/covers\/[a-zA-Z0-9_-]+$/.test(book.cover) ? book.cover : fallback;
+            cover.addEventListener('error', () => { cover.src = fallback; }, { once: true });
+            const button = card.querySelector('button');
+            button.disabled = !book.unique_id;
+            button.dataset.uniqueId = book.unique_id || '';
+            button.addEventListener('click', () => app.showDownloadModal(book.unique_id));
+            cards.appendChild(card);
+        }
+        elements.resultsRow.replaceChildren(cards);
     }
 };
 
@@ -888,13 +889,13 @@ const app = {
                 }
                 
                 // 更新下载按钮状态
-                const btn = document.querySelector(`[data-unique-id="${uniqueId}"]`);
+                const btn = document.querySelector(`[data-unique-id="${CSS.escape(uniqueId)}"]`);
                 if (btn) {
                     btn.disabled = true;
                     btn.innerHTML = '<i class="fas fa-check"></i> 已提交';
                 }
                 
-                utils.showNotification('已提交', '书籍正在处理中，完成后将以附件或下载链接发送至您的邮箱，请稍后查看收件箱或垃圾邮件。');
+                utils.showNotification('已提交', res.error || '书籍正在处理中，完成后将以附件或下载链接发送至您的邮箱，请稍后查看收件箱或垃圾邮件。');
             } else {
                 utils.showNotification('错误', res.error || '下载请求失败', 'error');
                 await this.refreshCaptcha('download');
