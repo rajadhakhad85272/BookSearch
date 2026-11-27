@@ -14,6 +14,10 @@ const elements = {
     searchBtn: document.getElementById('search'),
     resultsContainer: document.querySelector('.results-container'),
     resultsRow: document.getElementById('results-row'),
+    pageFooter: document.getElementById('results-footer'),
+    pageStatus: document.getElementById('page-status'),
+    pageSpinner: document.getElementById('page-spinner'),
+    pageAction: document.getElementById('page-action'),
     loadingSpinner: document.getElementById('loading-spinner')
 };
 
@@ -108,9 +112,17 @@ const api = {
                 };
             }
             
+            if (!response.ok && (endpoint === '/search' || endpoint === '/search/more')) {
+                const issue = await response.json().catch(() => ({}));
+                return {
+                    statusCode: response.status,
+                    message: issue?.message || issue?.error || issue?.detail,
+                    restart: issue?.restart === true
+                };
+            }
             return await response.json();
         } catch (error) {
-            console.error('API请求失败:', error);
+            if (error.name !== 'AbortError') console.error('API请求失败:', error);
             throw error;
         }
     },
@@ -155,10 +167,10 @@ const api = {
         });
     },
     
-    async search(keyword) {
+    async search(keyword, signal) {
         return await this.request('/search', {
             method: 'POST',
-            body: JSON.stringify({ keyword })
+            body: JSON.stringify({ keyword, paged: true }), signal
         });
     },
     
@@ -239,11 +251,12 @@ const ui = {
         }
     },
     
-    renderSearchResults(books) {
+    renderSearchResults(books, finished) {
         elements.resultsContainer.classList.remove('d-none');
         document.querySelector('.search-container').classList.add('results-shown');
         
-        if (!books || books.length === 0) {
+        if (!books.length) {
+            if (!finished || elements.resultsRow.childElementCount) return;
             elements.resultsRow.innerHTML = `
                 <div class="col-12 text-center py-5">
                     <h3 class="text-muted">没有找到相关书籍</h3>
@@ -259,11 +272,15 @@ const ui = {
             const card = template.content.cloneNode(true);
             card.querySelector('.book-title').textContent = book.title;
             card.querySelector('[data-field="author"]').textContent = book.author || '未知作者';
-            card.querySelector('[data-field="publisher"]').textContent = book.publisher || '未知';
-            card.querySelector('[data-field="language"]').textContent = book.language || '未知';
-            card.querySelector('[data-field="year"]').textContent = book.year || '未知';
-            card.querySelector('[data-field="format"]').textContent =
-                [book.edition, book.extension || '未知', book.filesizeString].filter(Boolean).join(' · ');
+            const metadata = {
+                publisher: book.publisher, language: book.language, year: book.year,
+                format: [book.edition, book.extension, book.filesizeString].filter(Boolean).join(' · ')
+            };
+            for (const [name, value] of Object.entries(metadata)) {
+                const field = card.querySelector(`[data-field="${name}"]`);
+                field.textContent = value || '';
+                field.parentElement.hidden = !value;
+            }
             const cover = card.querySelector('img');
             const fallback = '/img/default-cover.jpg';
             cover.alt = book.title;
@@ -275,7 +292,109 @@ const ui = {
             button.addEventListener('click', () => app.showDownloadModal(book.unique_id));
             cards.appendChild(card);
         }
-        elements.resultsRow.replaceChildren(cards);
+        elements.resultsRow.append(cards);
+    }
+};
+
+// A cursor belongs to one search. Ignore responses and timers from older searches.
+const searchPages = {
+    current: null,
+
+    reset() {
+        if (this.current) {
+            this.current.controller.abort();
+            clearTimeout(this.current.timer);
+        }
+        this.current = null;
+        elements.resultsRow.replaceChildren();
+        elements.resultsContainer.classList.add('d-none');
+        elements.pageFooter.hidden = true;
+        utils.hideLoading();
+    },
+
+    start(keyword) {
+        this.reset();
+        this.current = {
+            keyword, controller: new AbortController(), cursor: null,
+            busy: true, timer: null, delay: 600, retry: false
+        };
+        return this.current;
+    },
+
+    status(message, action = '', loading = false) {
+        elements.pageFooter.hidden = !(message || action);
+        elements.pageSpinner.hidden = !loading;
+        elements.pageStatus.textContent = message;
+        elements.pageAction.textContent = action;
+        elements.pageAction.hidden = !action;
+    },
+
+    accept(session, result) {
+        // During a rolling deployment the previous API returns a complete array.
+        const page = Array.isArray(result) ? { books: result, next_cursor: null } : result;
+        if (!Array.isArray(page?.books) ||
+            !(page.next_cursor === null || (typeof page.next_cursor === 'string' && page.next_cursor))) {
+            throw new Error(typeof page?.message === 'string' ? page.message : '搜索暂时不可用');
+        }
+        session.cursor = page.next_cursor;
+        session.busy = false;
+        const hasBooks = page.books.length > 0 || elements.resultsRow.childElementCount > 0;
+        ui.renderSearchResults(page.books, !session.cursor);
+        if (!session.cursor) {
+            this.status(hasBooks ? '已经到底了' : '');
+            return;
+        }
+        if (!page.books.length) {
+            this.status('正在加载更多书籍…', '', true);
+            session.timer = setTimeout(() => {
+                session.timer = null;
+                this.loadIfVisible();
+            }, session.delay);
+            session.delay = Math.min(session.delay * 2, 4000);
+            return;
+        }
+        session.delay = 600;
+        this.status('', '加载更多');
+        // A short page may leave the footer in view without a new scroll event.
+        requestAnimationFrame(() => this.loadIfVisible());
+    },
+
+    loadIfVisible() {
+        const session = this.current;
+        if (!session?.cursor || session.busy || session.timer || session.retry) return;
+        const footer = elements.pageFooter.getBoundingClientRect();
+        if (footer.top <= window.innerHeight && footer.bottom >= 0) this.loadMore();
+    },
+
+    async loadMore() {
+        const session = this.current;
+        if (!session?.cursor || session.busy || session.timer) return;
+        session.busy = true;
+        session.retry = false;
+        this.status('正在加载更多书籍…', '', true);
+        try {
+            const result = await api.request('/search/more', {
+                method: 'POST', body: JSON.stringify({ cursor: session.cursor }),
+                signal: session.controller.signal
+            });
+            if (this.current !== session) return;
+            if (result.unauthorized) {
+                app.promptLogin();
+            } else if (result.statusCode === 410 || result.restart || result.statusCode === 403) {
+                session.cursor = null;
+                session.busy = false;
+                const message = result.message || (result.statusCode === 410 ? '本次搜索已过期' : '暂时无法继续搜索');
+                this.status(message, result.statusCode === 403 ? '' : '重新搜索');
+                app.refreshCurrentUser();
+            } else {
+                this.accept(session, result);
+            }
+        } catch (error) {
+            if (this.current !== session) return;
+            session.busy = false;
+            session.retry = true;
+            this.status('暂时无法加载更多书籍', '重试');
+        }
     }
 };
 
@@ -448,6 +567,24 @@ const app = {
             ui.setAccountQuotasOpen(false);
         });
 
+        if ('IntersectionObserver' in window) {
+            const observer = new IntersectionObserver(([entry]) => {
+                if (entry.isIntersecting) searchPages.loadIfVisible();
+            });
+            observer.observe(elements.pageFooter);
+        } else {
+            window.addEventListener('scroll', () => searchPages.loadIfVisible(), { passive: true });
+            window.addEventListener('resize', () => searchPages.loadIfVisible());
+        }
+        elements.pageAction.addEventListener('click', () => {
+            const session = searchPages.current;
+            if (session?.cursor) {
+                searchPages.loadMore();
+            } else if (session) {
+                elements.searchInput.value = session.keyword;
+                this.handleSearch();
+            }
+        });
         // 搜索相关
         elements.searchBtn.addEventListener('click', () => this.handleSearch());
         elements.searchInput.addEventListener('keypress', (e) => {
@@ -541,35 +678,37 @@ const app = {
             return;
         }
         
+        const previous = searchPages.current;
+        if (previous?.keyword === keyword && previous.busy && !previous.cursor) return;
+        const session = searchPages.start(keyword);
+        utils.showLoading();
         try {
-            utils.showLoading();
-            const results = await api.search(keyword);
-            
-            // 检查是否授权失效
+            const results = await api.search(keyword, session.controller.signal);
+            if (searchPages.current !== session) return;
             if (results.unauthorized) {
-                this.logout();
-                utils.showNotification('登录已过期', '您的登录状态已失效，请重新登录', 'error');
-                if (modals.loginModal) {
-                    modals.loginModal.show();
-                } else {
-                    $('#loginModal').modal('show');
-                }
+                this.promptLogin();
                 return;
             }
-            
-            if (!Array.isArray(results)) {
-                utils.showNotification('搜索未完成', results.message || results.error || '搜索暂时不可用', 'error');
-                return;
-            }
-            ui.renderSearchResults(results);
+            searchPages.accept(session, results);
         } catch (error) {
-            utils.showNotification('错误', '搜索失败，请稍后重试', 'error');
+            if (searchPages.current === session) {
+                utils.showNotification('搜索未完成', error.message || '请稍后重试', 'error');
+            }
         } finally {
-            utils.hideLoading();
-            this.refreshCurrentUser();
+            if (searchPages.current === session) {
+                session.busy = false;
+                utils.hideLoading();
+                this.refreshCurrentUser();
+            }
         }
     },
-    
+
+    promptLogin() {
+        this.logout(false);
+        utils.showNotification('登录已过期', '请重新登录后再搜索', 'error');
+        document.getElementById('btnLogin').click();
+    },
+
     async handleLogin() {
         const email = document.getElementById('loginEmail').value;
         const password = document.getElementById('loginPassword').value;
@@ -751,13 +890,14 @@ const app = {
         }
     },
     
-    logout() {
+    logout(notify = true) {
+        searchPages.reset();
         localStorage.removeItem('authToken');
         state.authToken = null;
         state.currentUser = null;
         state.csrfToken = '';
         ui.updateForLoggedOutUser();
-        utils.showNotification('提示', '您已成功退出登录');
+        if (notify) utils.showNotification('提示', '您已成功退出登录');
     },
     
     async refreshCaptcha(type = 'download') {

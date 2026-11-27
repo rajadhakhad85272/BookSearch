@@ -52,7 +52,7 @@
         }
 
         .book-card {
-            height: 100%;
+            overflow-wrap: anywhere;
             background: white;
             border: none;
             border-radius: 1rem;
@@ -79,10 +79,33 @@
 
         .book-title {
             font-weight: 600;
-            display: -webkit-box;
-            -webkit-line-clamp: 2;
-            -webkit-box-orient: vertical;
-            overflow: hidden;
+        }
+
+        .book-card .card-body {
+            padding: 1rem;
+        }
+
+        .results-footer {
+            display: flex;
+            justify-content: center;
+            padding: 1.25rem 0 2rem;
+        }
+
+        .results-footer[hidden] {
+            display: none;
+        }
+
+        .page-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: .65rem;
+            padding: .55rem 1rem;
+            border: 1px solid #dce3e8;
+            border-radius: 2rem;
+            background: white;
+            box-shadow: 0 3px 12px rgba(44,62,80,.06);
+            color: #485d6c;
+            font-size: .9rem;
         }
 
         .notification {
@@ -343,7 +366,14 @@
 
     <!-- 搜索结果 -->
     <div class="container results-container d-none">
-        <div class="row g-4" id="results-row"></div>
+        <div class="row g-4 align-items-start" id="results-row"></div>
+        <div id="results-footer" class="results-footer" hidden>
+            <div class="page-pill">
+                <span id="page-spinner" class="spinner-border spinner-border-sm" aria-hidden="true" hidden></span>
+                <span id="page-status" role="status" aria-live="polite"></span>
+                <button type="button" id="page-action" class="btn btn-sm btn-link p-0" hidden></button>
+            </div>
+        </div>
     </div>
 
     <!-- 公告弹窗 -->
@@ -617,7 +647,7 @@
     </div>
 
     <template id="bookCardTemplate">
-        <div class="col-md-4 col-lg-3 mb-4">
+        <div class="col-md-4 col-lg-3">
             <div class="book-card">
                 <div class="card-img-container"><img loading="lazy" alt=""></div>
                 <div class="card-body">
@@ -638,6 +668,6 @@
     </template>
     <script src="/js/bootstrap.bundle.min.js"></script>
     <script src="/js/jquery-3.6.0.min.js"></script>
-    <script src="/js/app.js?v=27126d394668"></script>
+    <script src="/js/app.js?v=3af91473c116"></script>
 </body>
 </html> 
