@@ -85,6 +85,18 @@
             padding: 1rem;
         }
 
+        @media (min-width: 768px) and (max-width: 991.98px) {
+            .results-staggered > :nth-child(3n + 2) {
+                padding-block-start: .5rem;
+            }
+        }
+
+        @media (min-width: 992px) {
+            .results-staggered > :nth-child(even) {
+                padding-block-start: .75rem;
+            }
+        }
+
         .results-footer {
             display: flex;
             justify-content: center;
@@ -366,7 +378,7 @@
 
     <!-- 搜索结果 -->
     <div class="container results-container d-none">
-        <div class="row g-4 align-items-start" id="results-row"></div>
+        <div class="row g-4 align-items-start results-staggered" id="results-row"></div>
         <div id="results-footer" class="results-footer" hidden>
             <div class="page-pill">
                 <span id="page-spinner" class="spinner-border spinner-border-sm" aria-hidden="true" hidden></span>
