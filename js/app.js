@@ -128,6 +128,7 @@ const api = {
     },
     
     async checkAuth() {
+        const token = state.authToken;
         try {
             const res = await this.request('/check');
             
@@ -136,7 +137,7 @@ const api = {
                 return { is_authenticated: false };
             }
             
-            if (res.csrf_token) {
+            if (res.csrf_token && state.authToken === token) {
                 state.csrfToken = res.csrf_token;
             }
             return res;
@@ -316,7 +317,7 @@ const searchPages = {
         this.reset();
         this.current = {
             keyword, controller: new AbortController(), cursor: null,
-            busy: true, timer: null, delay: 600, retry: false
+            busy: true, timer: null, delay: 250, retry: false
         };
         return this.current;
     },
@@ -348,9 +349,11 @@ const searchPages = {
             this.status('正在加载更多书籍…', '', true);
             session.timer = setTimeout(() => {
                 session.timer = null;
-                this.loadIfVisible();
+                if (this.current !== session) return;
+                if (hasBooks) this.loadIfVisible();
+                else this.loadMore();
             }, session.delay);
-            session.delay = Math.min(session.delay * 2, 4000);
+            session.delay = Math.min(session.delay * 2, hasBooks ? 4000 : 1200);
             return;
         }
         session.delay = 600;
@@ -400,12 +403,15 @@ const searchPages = {
 
 // 主应用逻辑
 const app = {
+    refreshVersion: 0,
+
     async refreshCurrentUser() {
         const token = state.authToken;
         if (!token) return;
+        const version = ++this.refreshVersion;
         const res = await api.checkAuth();
         // 忽略已退出或切换账号后的旧响应，网络短暂不可用时保留当前登录。
-        if (state.authToken !== token || res.unavailable) return;
+        if (state.authToken !== token || version !== this.refreshVersion || res.unavailable) return;
         if (res.is_authenticated) {
             state.currentUser = {
                 username: res.username,
@@ -426,14 +432,12 @@ const app = {
         
         // 初始化模态框
         this.initModals();
+        this.bindEvents();
         
         // 检查登录状态
         if (state.authToken) {
             await this.refreshCurrentUser();
         }
-        
-        // 绑定事件
-        this.bindEvents();
         
         // 显示公告弹窗
         this.showAnnouncementModal();
